@@ -60,11 +60,14 @@ data class ExtractedPage(
 )
 
 data class ExternalEpubSession(
+    val sourceUri: Uri,
     val title: String,
     val author: String,
     val language: OcrLanguage,
     val fileName: String,
     val pages: List<ExtractedPage>,
+    val hasUnsavedEdits: Boolean = false,
+    val rebuiltEpub: GeneratedEpub? = null,
 )
 
 data class ConverterUiState(
@@ -498,11 +501,14 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isLoadingExternalEpub = false,
                         externalEpubSession = ExternalEpubSession(
+                            sourceUri = uri,
                             title = loaded.title,
                             author = loaded.author,
                             language = loaded.language,
                             fileName = loaded.fileName,
                             pages = pages,
+                            hasUnsavedEdits = false,
+                            rebuiltEpub = null,
                         ),
                         showPreviewSheet = true,
                     )
@@ -551,11 +557,71 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
-     * Updates the extracted Unicode text for a specific page and immediately rebuilds
-     * the temporary EPUB 3.0 file so saving/sharing always reflects the latest edits.
+     * Updates the extracted Unicode text for a specific page (either in a freshly converted
+     * book or an external EPUB opened in Reader mode) and immediately rebuilds the temporary
+     * EPUB 3.0 file so saving/sharing always reflects the latest edits.
      */
     fun updatePageText(pageNumber: Int, newText: String) {
         val currentState = _uiState.value
+        val external = currentState.externalEpubSession
+
+        if (external != null) {
+            val updatedPages = external.pages.map { page ->
+                if (page.pageNumber == pageNumber) page.copy(text = newText) else page
+            }
+            if (updatedPages == external.pages) return
+
+            _uiState.update {
+                it.copy(
+                    externalEpubSession = external.copy(
+                        pages = updatedPages,
+                        hasUnsavedEdits = true,
+                    ),
+                    isRebuildingEpub = true,
+                )
+            }
+
+            viewModelScope.launch {
+                try {
+                    val rebuilt = epubBuilder.build(
+                        outputDir = File(appContext.cacheDir, "epubs"),
+                        metadata = EpubMetadata(
+                            title = external.title,
+                            author = external.author,
+                            language = external.language,
+                        ),
+                        pages = updatedPages.map {
+                            com.example.ocr.PageOcrResult(
+                                pageNumber = it.pageNumber,
+                                text = it.text,
+                            )
+                        },
+                    )
+
+                    _uiState.update { state ->
+                        val activeExternal = state.externalEpubSession
+                        state.copy(
+                            externalEpubSession = activeExternal?.copy(
+                                rebuiltEpub = rebuilt,
+                                hasUnsavedEdits = true,
+                            ),
+                            isRebuildingEpub = false,
+                            lastEditSavedToken = System.currentTimeMillis(),
+                        )
+                    }
+                } catch (e: Exception) {
+                    _uiState.update { state ->
+                        state.copy(
+                            isRebuildingEpub = false,
+                            bannerMessage = e.message ?: "Failed to rebuild EPUB after edit.",
+                            bannerIsError = true,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val completed = currentState.conversionState as? ConversionState.Completed ?: return
         val updatedPages = currentState.extractedPages.map { page ->
             if (page.pageNumber == pageNumber) page.copy(text = newText) else page
@@ -614,6 +680,127 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     state.copy(
                         isRebuildingEpub = false,
                         bannerMessage = e.message ?: "Failed to rebuild EPUB after edit.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Overwrites the originally opened external EPUB file using SAF write access.
+     * Falls back with a clear message if the document provider is read-only.
+     */
+    fun saveExternalEditsToOriginal() {
+        val external = _uiState.value.externalEpubSession ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRebuildingEpub = true) }
+            try {
+                val epub = external.rebuiltEpub ?: epubBuilder.build(
+                    outputDir = File(appContext.cacheDir, "epubs"),
+                    metadata = EpubMetadata(
+                        title = external.title,
+                        author = external.author,
+                        language = external.language,
+                    ),
+                    pages = external.pages.map {
+                        com.example.ocr.PageOcrResult(it.pageNumber, it.text)
+                    },
+                )
+
+                EpubExportHelper.overwriteUri(appContext, external.sourceUri, epub).fold(
+                    onSuccess = {
+                        _uiState.update { state ->
+                            state.copy(
+                                externalEpubSession = state.externalEpubSession?.copy(
+                                    rebuiltEpub = epub,
+                                    hasUnsavedEdits = false,
+                                ),
+                                isRebuildingEpub = false,
+                                lastEditSavedToken = System.currentTimeMillis(),
+                                bannerMessage = "Saved changes to ${external.fileName}.",
+                                bannerIsError = false,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update { state ->
+                            state.copy(
+                                externalEpubSession = state.externalEpubSession?.copy(rebuiltEpub = epub),
+                                isRebuildingEpub = false,
+                                bannerMessage = error.message
+                                    ?: "Could not overwrite original file. Try Save Copy to Downloads.",
+                                bannerIsError = true,
+                            )
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRebuildingEpub = false,
+                        bannerMessage = e.message ?: "Failed to save EPUB.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Saves the active reader book (edited external EPUB or converted EPUB) to Downloads.
+     */
+    fun saveActiveReaderBookToDownloads() {
+        val state = _uiState.value
+        val external = state.externalEpubSession
+        if (external == null) {
+            saveEpubToDownloads()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRebuildingEpub = true) }
+            try {
+                val epub = external.rebuiltEpub ?: epubBuilder.build(
+                    outputDir = File(appContext.cacheDir, "epubs"),
+                    metadata = EpubMetadata(
+                        title = external.title,
+                        author = external.author,
+                        language = external.language,
+                    ),
+                    pages = external.pages.map {
+                        com.example.ocr.PageOcrResult(it.pageNumber, it.text)
+                    },
+                )
+                EpubExportHelper.saveToDownloads(appContext, epub).fold(
+                    onSuccess = { savedName ->
+                        _uiState.update { current ->
+                            current.copy(
+                                externalEpubSession = current.externalEpubSession?.copy(
+                                    rebuiltEpub = epub,
+                                    hasUnsavedEdits = false,
+                                ),
+                                isRebuildingEpub = false,
+                                lastEditSavedToken = System.currentTimeMillis(),
+                                bannerMessage = "Saved to Downloads/$savedName",
+                                bannerIsError = false,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(
+                                isRebuildingEpub = false,
+                                bannerMessage = error.message ?: "Failed to save EPUB copy.",
+                                bannerIsError = true,
+                            )
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRebuildingEpub = false,
+                        bannerMessage = e.message ?: "Failed to build EPUB copy.",
                         bannerIsError = true,
                     )
                 }

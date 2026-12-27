@@ -20,28 +20,35 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -137,7 +144,8 @@ fun EpubPreviewScreen(
     bookTitle: String,
     language: OcrLanguage,
     pages: List<ExtractedPage>,
-    isReadOnlyViewer: Boolean,
+    isExternalBook: Boolean,
+    hasUnsavedEdits: Boolean,
     readerTheme: ReaderTheme,
     readerFontSizePx: Int,
     readerFontStyle: ReaderFontStyle,
@@ -147,31 +155,32 @@ fun EpubPreviewScreen(
     isRebuildingEpub: Boolean,
     lastEditSavedToken: Long,
     onUpdatePageText: (pageNumber: Int, newText: String) -> Unit,
+    onSaveToOriginal: (() -> Unit)?,
+    onSaveCopyToDownloads: () -> Unit,
+    onShareEpub: (() -> Unit)?,
+    bannerMessage: String? = null,
+    bannerIsError: Boolean = false,
+    onDismissBanner: () -> Unit = {},
     onClose: () -> Unit,
 ) {
-    if (pages.isEmpty()) {
+    val orderedPages = remember(pages) { pages.sortedBy { it.pageNumber } }
+    if (orderedPages.isEmpty()) {
         onClose()
         return
     }
 
     val epubBuilder = remember { EpubBuilder() }
 
-    var currentIndex by rememberSaveable(bookTitle, pages.size) { mutableIntStateOf(0) }
-    val safeIndex = currentIndex.coerceIn(0, pages.lastIndex)
-    val activePage = pages[safeIndex]
+    var currentIndex by rememberSaveable(bookTitle, orderedPages.size) { mutableIntStateOf(0) }
+    val safeIndex = currentIndex.coerceIn(0, orderedPages.lastIndex)
+    val activePage = orderedPages[safeIndex]
 
     var isEditMode by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettings by rememberSaveable { mutableStateOf(false) }
     var chapterMenuExpanded by remember { mutableStateOf(false) }
+    var saveMenuExpanded by remember { mutableStateOf(false) }
     var draftText by remember(activePage.pageNumber, activePage.text) {
         mutableStateOf(activePage.text)
-    }
-
-    // Ensure edit mode is disabled if viewing an external read-only EPUB file.
-    LaunchedEffect(isReadOnlyViewer) {
-        if (isReadOnlyViewer && isEditMode) {
-            isEditMode = false
-        }
     }
 
     var showSavedBadge by remember { mutableStateOf(false) }
@@ -186,6 +195,7 @@ fun EpubPreviewScreen(
     BackHandler {
         when {
             showDisplaySettings -> showDisplaySettings = false
+            saveMenuExpanded -> saveMenuExpanded = false
             isEditMode -> {
                 draftText = activePage.text
                 isEditMode = false
@@ -197,7 +207,6 @@ fun EpubPreviewScreen(
     val renderedHtml = remember(
         bookTitle,
         activePage.pageNumber,
-        activePage.chapterTitle,
         activePage.text,
         language,
         readerTheme,
@@ -216,35 +225,45 @@ fun EpubPreviewScreen(
             fontSizePx = readerFontSizePx,
             fontFamilyCss = readerFontStyle.cssFontFamily,
             lineHeight = if (readerFontStyle == ReaderFontStyle.EDITORIAL_SERIF) 1.7f else 1.65f,
-            chapterHeading = activePage.chapterTitle,
+            chapterHeading = "Page ${activePage.pageNumber}",
         )
     }
 
     val switchToIndex: (Int) -> Unit = { targetIndex ->
-        if (!isReadOnlyViewer && isEditMode && draftText != activePage.text) {
+        if (isEditMode && draftText != activePage.text) {
             onUpdatePageText(activePage.pageNumber, draftText)
         }
-        currentIndex = targetIndex.coerceIn(0, pages.lastIndex)
+        currentIndex = targetIndex.coerceIn(0, orderedPages.lastIndex)
     }
 
+    // Use zero contentWindowInsets on Scaffold and apply statusBars/navigationBars insets
+    // directly inside topBar and bottomBar so the header NEVER overlaps the Android status bar.
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 tonalElevation = 1.dp,
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                            )
+                        ),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
                             onClick = {
-                                if (!isReadOnlyViewer && isEditMode && draftText != activePage.text) {
+                                if (isEditMode && draftText != activePage.text) {
                                     onUpdatePageText(activePage.pageNumber, draftText)
                                 }
                                 onClose()
@@ -260,7 +279,7 @@ fun EpubPreviewScreen(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 2.dp),
                         ) {
                             Text(
                                 text = bookTitle,
@@ -275,30 +294,15 @@ fun EpubPreviewScreen(
                             ) {
                                 Text(
                                     text = stringResource(
-                                        R.string.preview_chapter_position,
+                                        R.string.reader_page_counter,
                                         activePage.pageNumber,
-                                        safeIndex + 1,
-                                        pages.size,
+                                        orderedPages.size,
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
 
                                 when {
-                                    isReadOnlyViewer -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.reader_badge_external),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
-
                                     isRebuildingEpub -> {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(11.dp),
@@ -335,6 +339,20 @@ fun EpubPreviewScreen(
                                             }
                                         }
                                     }
+
+                                    isExternalBook && hasUnsavedEdits -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.reader_unsaved_edits),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -354,47 +372,115 @@ fun EpubPreviewScreen(
                                     },
                                 )
                             }
+
+                            Box {
+                                IconButton(
+                                    onClick = { saveMenuExpanded = true },
+                                    modifier = Modifier.testTag("reader_save_menu_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Save,
+                                        contentDescription = stringResource(R.string.cd_save_changes),
+                                        tint = if (hasUnsavedEdits) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = saveMenuExpanded,
+                                    onDismissRequest = { saveMenuExpanded = false },
+                                ) {
+                                    if (isExternalBook && onSaveToOriginal != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_overwrite_original)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Save,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                saveMenuExpanded = false
+                                                onSaveToOriginal()
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_save_copy_downloads)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        onClick = {
+                                            saveMenuExpanded = false
+                                            onSaveCopyToDownloads()
+                                        },
+                                    )
+                                    if (onShareEpub != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_share_epub)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Share,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                saveMenuExpanded = false
+                                                onShareEpub()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
 
-                        if (!isReadOnlyViewer) {
-                            FilledTonalButton(
-                                onClick = {
-                                    if (isEditMode) {
-                                        if (draftText != activePage.text) {
-                                            onUpdatePageText(activePage.pageNumber, draftText)
-                                        }
-                                        isEditMode = false
-                                    } else {
-                                        showDisplaySettings = false
-                                        draftText = activePage.text
-                                        isEditMode = true
+                        FilledTonalButton(
+                            onClick = {
+                                if (isEditMode) {
+                                    if (draftText != activePage.text) {
+                                        onUpdatePageText(activePage.pageNumber, draftText)
                                     }
+                                    isEditMode = false
+                                } else {
+                                    showDisplaySettings = false
+                                    saveMenuExpanded = false
+                                    draftText = activePage.text
+                                    isEditMode = true
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .testTag("toggle_edit_mode_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isEditMode) {
+                                    Icons.Rounded.Visibility
+                                } else {
+                                    Icons.Rounded.Edit
                                 },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .testTag("toggle_edit_mode_button"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isEditMode) {
-                                        Icons.Rounded.Visibility
-                                    } else {
-                                        Icons.Rounded.Edit
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isEditMode) {
-                                        stringResource(R.string.action_apply_preview)
-                                    } else {
-                                        stringResource(R.string.action_edit_text)
-                                    },
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            }
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isEditMode) {
+                                    stringResource(R.string.action_apply_preview)
+                                } else {
+                                    stringResource(R.string.action_edit_text)
+                                },
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
 
@@ -423,7 +509,15 @@ fun EpubPreviewScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 tonalElevation = 2.dp,
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                            )
+                        ),
+                ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
@@ -465,19 +559,19 @@ fun EpubPreviewScreen(
                                 modifier = Modifier.testTag("chapter_dropdown_button"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = activePage.chapterTitle,
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = NotoSansTamilFontFamily,
+                                        text = stringResource(
+                                            R.string.reader_page_counter,
+                                            activePage.pageNumber,
+                                            orderedPages.size,
                                         ),
+                                        style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 150.dp),
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowDropDown,
@@ -488,24 +582,20 @@ fun EpubPreviewScreen(
                                 }
                             }
 
+                            // Pure numeric page selector (no filenames)
                             DropdownMenu(
                                 expanded = chapterMenuExpanded,
                                 onDismissRequest = { chapterMenuExpanded = false },
+                                modifier = Modifier.heightIn(max = 320.dp),
                             ) {
-                                pages.forEachIndexed { idx, page ->
+                                orderedPages.forEachIndexed { idx, page ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = if (page.chapterTitle == "Page ${page.pageNumber}") {
-                                                    stringResource(R.string.preview_chapter_label, page.pageNumber)
-                                                } else {
-                                                    "${page.pageNumber}. ${page.chapterTitle}"
-                                                },
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontFamily = NotoSansTamilFontFamily,
-                                                ),
+                                                text = page.pageNumber.toString(),
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = if (idx == safeIndex) {
-                                                    FontWeight.SemiBold
+                                                    FontWeight.Bold
                                                 } else {
                                                     FontWeight.Normal
                                                 },
@@ -514,8 +604,6 @@ fun EpubPreviewScreen(
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurface
                                                 },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         },
                                         onClick = {
@@ -529,7 +617,7 @@ fun EpubPreviewScreen(
 
                         OutlinedButton(
                             onClick = { switchToIndex(safeIndex + 1) },
-                            enabled = safeIndex < pages.lastIndex,
+                            enabled = safeIndex < orderedPages.lastIndex,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.testTag("next_chapter_button"),
                         ) {
@@ -554,15 +642,34 @@ fun EpubPreviewScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            AnimatedContent(
-                targetState = isEditMode && !isReadOnlyViewer,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "preview_edit_switch",
-                modifier = Modifier.fillMaxSize(),
-            ) { editing ->
+            Column(modifier = Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = bannerMessage != null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    bannerMessage?.let { msg ->
+                        StatusBanner(
+                            message = msg,
+                            isError = bannerIsError,
+                            onDismiss = onDismissBanner,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                AnimatedContent(
+                    targetState = isEditMode,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "preview_edit_switch",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) { editing ->
                 if (editing) {
                     Column(
                         modifier = Modifier
@@ -664,6 +771,7 @@ fun EpubPreviewScreen(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -687,7 +795,6 @@ private fun ReaderAppearancePanel(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Theme toggle row
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -734,7 +841,6 @@ private fun ReaderAppearancePanel(
                 }
             }
 
-            // Font size stepper + slider row
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -800,7 +906,6 @@ private fun ReaderAppearancePanel(
                 }
             }
 
-            // Font style segmented row
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.reader_font_style_label),
@@ -891,7 +996,6 @@ private fun EpubChapterWebView(
         },
         update = { webView ->
             webView.setBackgroundColor(backgroundColorInt)
-            // Avoid reloading identically rendered HTML on unrelated recompositions.
             val newTag = htmlContent.hashCode()
             if (webView.tag != newTag) {
                 webView.tag = newTag

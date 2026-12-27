@@ -619,26 +619,8 @@ fun ConverterScreen(
                     bookTitle = externalSession.title,
                     language = externalSession.language,
                     pages = externalSession.pages,
-                    isReadOnlyViewer = true,
-                    readerTheme = state.readerTheme,
-                    readerFontSizePx = state.readerFontSizePx,
-                    readerFontStyle = state.readerFontStyle,
-                    onReaderThemeChange = viewModel::updateReaderTheme,
-                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
-                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
-                    isRebuildingEpub = false,
-                    lastEditSavedToken = 0L,
-                    onUpdatePageText = { _, _ -> },
-                    onClose = viewModel::closePreview,
-                )
-            }
-
-            completedState != null && state.extractedPages.isNotEmpty() -> {
-                EpubPreviewScreen(
-                    bookTitle = completedState.title,
-                    language = completedState.language,
-                    pages = state.extractedPages,
-                    isReadOnlyViewer = false,
+                    isExternalBook = true,
+                    hasUnsavedEdits = externalSession.hasUnsavedEdits,
                     readerTheme = state.readerTheme,
                     readerFontSizePx = state.readerFontSizePx,
                     readerFontStyle = state.readerFontStyle,
@@ -648,6 +630,62 @@ fun ConverterScreen(
                     isRebuildingEpub = state.isRebuildingEpub,
                     lastEditSavedToken = state.lastEditSavedToken,
                     onUpdatePageText = viewModel::updatePageText,
+                    onSaveToOriginal = viewModel::saveExternalEditsToOriginal,
+                    onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
+                    onShareEpub = externalSession.rebuiltEpub?.let { epub ->
+                        {
+                            try {
+                                val shareIntent = EpubExportHelper.buildShareIntent(context, epub)
+                                context.startActivity(shareIntent)
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    e.message ?: "Unable to share EPUB file.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                    bannerMessage = state.bannerMessage,
+                    bannerIsError = state.bannerIsError,
+                    onDismissBanner = viewModel::dismissBanner,
+                    onClose = viewModel::closePreview,
+                )
+            }
+
+            completedState != null && state.extractedPages.isNotEmpty() -> {
+                EpubPreviewScreen(
+                    bookTitle = completedState.title,
+                    language = completedState.language,
+                    pages = state.extractedPages,
+                    isExternalBook = false,
+                    hasUnsavedEdits = false,
+                    readerTheme = state.readerTheme,
+                    readerFontSizePx = state.readerFontSizePx,
+                    readerFontStyle = state.readerFontStyle,
+                    onReaderThemeChange = viewModel::updateReaderTheme,
+                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
+                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
+                    isRebuildingEpub = state.isRebuildingEpub,
+                    lastEditSavedToken = state.lastEditSavedToken,
+                    onUpdatePageText = viewModel::updatePageText,
+                    onSaveToOriginal = null,
+                    onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
+                    onShareEpub = {
+                        try {
+                            val shareIntent = EpubExportHelper.buildShareIntent(context, completedState.epub)
+                            context.startActivity(shareIntent)
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                e.message ?: "Unable to share EPUB file.",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    bannerMessage = state.bannerMessage,
+                    bannerIsError = state.bannerIsError,
+                    onDismissBanner = viewModel::dismissBanner,
                     onClose = viewModel::closePreview,
                 )
             }

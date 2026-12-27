@@ -58,6 +58,11 @@ class EpubBuilder {
         val xmlLang = metadata.language.xmlLang
         val modifiedTimestamp = formatIsoUtcNow()
 
+        val sortedPages = pages.sortedBy { it.pageNumber }
+        val padWidth = maxOf(4, sortedPages.size.toString().length)
+        fun pageEntryName(index: Int): String =
+            "page_${(index + 1).toString().padStart(padWidth, '0')}.xhtml"
+
         FileOutputStream(outputFile).buffered().use { fos ->
             ZipOutputStream(fos, StandardCharsets.UTF_8).use { zip ->
                 // 1. EPUB Spec requirement: `mimetype` MUST be first and uncompressed (STORED).
@@ -69,12 +74,12 @@ class EpubBuilder {
                 // 3. OEBPS/style.css
                 writeUtf8Entry(zip, "OEBPS/style.css", buildStylesheet())
 
-                // 4. Individual XHTML page files
-                pages.forEachIndexed { index, page ->
-                    val entryNumber = index + 1
+                // 4. Individual XHTML page files in guaranteed numeric order
+                sortedPages.forEachIndexed { index, page ->
+                    val entryFileName = pageEntryName(index)
                     writeUtf8Entry(
                         zip,
-                        "OEBPS/page_$entryNumber.xhtml",
+                        "OEBPS/$entryFileName",
                         buildPageXhtml(
                             bookTitle = safeTitle,
                             pageNumber = page.pageNumber,
@@ -90,8 +95,9 @@ class EpubBuilder {
                     "OEBPS/nav.xhtml",
                     buildNavXhtml(
                         bookTitle = safeTitle,
-                        pages = pages,
+                        pages = sortedPages,
                         xmlLang = xmlLang,
+                        pageFileName = ::pageEntryName,
                     ),
                 )
 
@@ -105,7 +111,8 @@ class EpubBuilder {
                         author = safeAuthor,
                         xmlLang = xmlLang,
                         modifiedTimestamp = modifiedTimestamp,
-                        pageCount = pages.size,
+                        pageCount = sortedPages.size,
+                        pageFileName = ::pageEntryName,
                     ),
                 )
             }
@@ -114,7 +121,7 @@ class EpubBuilder {
         GeneratedEpub(
             file = outputFile,
             fileName = fileName,
-            pageCount = pages.size,
+            pageCount = sortedPages.size,
             fileSizeBytes = outputFile.length(),
         )
     }
@@ -323,10 +330,11 @@ class EpubBuilder {
         bookTitle: String,
         pages: List<PageOcrResult>,
         xmlLang: String,
+        pageFileName: (Int) -> String,
     ): String {
         val items = pages.mapIndexed { index, page ->
-            val fileIndex = index + 1
-            """      <li><a href="page_$fileIndex.xhtml">Page ${page.pageNumber}</a></li>"""
+            val fileName = pageFileName(index)
+            """      <li><a href="$fileName">Page ${page.pageNumber}</a></li>"""
         }.joinToString("\n")
 
         return """
@@ -357,12 +365,15 @@ class EpubBuilder {
         xmlLang: String,
         modifiedTimestamp: String,
         pageCount: Int,
+        pageFileName: (Int) -> String,
     ): String {
         val manifestItems = buildString {
             appendLine("""    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>""")
             appendLine("""    <item id="style" href="style.css" media-type="text/css"/>""")
-            for (i in 1..pageCount) {
-                appendLine("""    <item id="page_$i" href="page_$i.xhtml" media-type="application/xhtml+xml"/>""")
+            for (index in 0 until pageCount) {
+                val idNum = index + 1
+                val fileName = pageFileName(index)
+                appendLine("""    <item id="page_$idNum" href="$fileName" media-type="application/xhtml+xml"/>""")
             }
         }.trimEnd()
 

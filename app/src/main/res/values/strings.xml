@@ -101,4 +101,10 @@
     <string name="cd_decrease_font">Decrease font size</string>
     <string name="cd_increase_font">Increase font size</string>
     <string name="cd_open_epub">Open EPUB file</string>
+    <string name="action_save_epub">Save</string>
+    <string name="action_overwrite_original">Overwrite Original File</string>
+    <string name="action_save_copy_downloads">Save Copy to Downloads</string>
+    <string name="cd_save_changes">Save edited EPUB</string>
+    <string name="reader_page_counter">%1$d / %2$d</string>
+    <string name="reader_unsaved_edits">Unsaved edits</string>
 </resources>

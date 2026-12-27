@@ -116,8 +116,21 @@ class EpubReader(private val context: Context) {
             orderedChapterPaths.addAll(
                 entries.keys
                     .filter { isHtmlEntry(it) && !it.contains("nav", ignoreCase = true) }
-                    .sorted()
+                    .sortedWith(NATURAL_PATH_COMPARATOR)
             )
+        } else {
+            // Fix previously saved EPUBs whose OPF spine was accidentally sorted alphabetically (1, 10, 100, 2...).
+            val naturallySorted = orderedChapterPaths.sortedWith(NATURAL_PATH_COMPARATOR)
+            val looksLexSorted = orderedChapterPaths == orderedChapterPaths.sorted() &&
+                orderedChapterPaths != naturallySorted
+            val allLookNumbered = orderedChapterPaths.all { path ->
+                val baseName = path.substringAfterLast('/').substringBeforeLast('.')
+                NUMBERED_PAGE_PATTERN.matches(baseName)
+            }
+            if (looksLexSorted && allLookNumbered) {
+                orderedChapterPaths.clear()
+                orderedChapterPaths.addAll(naturallySorted)
+            }
         }
 
         val chapters = mutableListOf<EpubChapter>()
@@ -164,7 +177,8 @@ class EpubReader(private val context: Context) {
             }
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name.equals("rootfile", ignoreCase = true)) {
+                val localName = parser.name?.substringAfter(':').orEmpty()
+                if (event == XmlPullParser.START_TAG && localName.equals("rootfile", ignoreCase = true)) {
                     val fullPath = parser.getAttributeValue(null, "full-path")
                     if (!fullPath.isNullOrBlank()) {
                         return normalizeZipPath(fullPath)
@@ -193,7 +207,8 @@ class EpubReader(private val context: Context) {
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG) {
-                    when (parser.name.lowercase(Locale.ROOT)) {
+                    val localName = parser.name?.substringAfter(':')?.lowercase(Locale.ROOT).orEmpty()
+                    when (localName) {
                         "title" -> if (title == null) title = parser.nextText()?.trim()
                         "creator" -> if (author == null) author = parser.nextText()?.trim()
                         "language" -> if (language == null) language = parser.nextText()?.trim()
@@ -367,5 +382,36 @@ class EpubReader(private val context: Context) {
         private const val MAX_ZIP_ENTRIES = 1_500
         private const val MAX_SINGLE_ENTRY_BYTES = 5L * 1024L * 1024L
         private const val MAX_TOTAL_BYTES = 30L * 1024L * 1024L
+
+        private val NUMBERED_PAGE_PATTERN = Regex("""^[A-Za-z_-]*\d+$""")
+        private val NATURAL_TOKEN_PATTERN = Regex("""\d+|\D+""")
+
+        /**
+         * Compares paths naturally so `page_2.xhtml` < `page_10.xhtml` < `page_100.xhtml`.
+         */
+        val NATURAL_PATH_COMPARATOR: Comparator<String> = Comparator { a, b ->
+            val tokensA = NATURAL_TOKEN_PATTERN.findAll(a.lowercase(Locale.ROOT)).map { it.value }.toList()
+            val tokensB = NATURAL_TOKEN_PATTERN.findAll(b.lowercase(Locale.ROOT)).map { it.value }.toList()
+            val minSize = minOf(tokensA.size, tokensB.size)
+            for (i in 0 until minSize) {
+                val ta = tokensA[i]
+                val tb = tokensB[i]
+                if (ta == tb) continue
+                val bothDigits = ta.first().isDigit() && tb.first().isDigit()
+                val cmp = if (bothDigits) {
+                    val trimmedA = ta.trimStart('0').ifEmpty { "0" }
+                    val trimmedB = tb.trimStart('0').ifEmpty { "0" }
+                    if (trimmedA.length != trimmedB.length) {
+                        trimmedA.length.compareTo(trimmedB.length)
+                    } else {
+                        trimmedA.compareTo(trimmedB)
+                    }
+                } else {
+                    ta.compareTo(tb)
+                }
+                if (cmp != 0) return@Comparator cmp
+            }
+            tokensA.size.compareTo(tokensB.size)
+        }
     }
 }

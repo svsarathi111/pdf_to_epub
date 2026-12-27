@@ -67,6 +67,23 @@ object EpubExportHelper {
             }
         }
 
+    suspend fun overwriteUri(
+        context: Context,
+        targetUri: android.net.Uri,
+        epub: GeneratedEpub,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val outStream = context.contentResolver.openOutputStream(targetUri, "wt")
+                ?: throw IOException("This file location is read-only. Try saving a copy to Downloads instead.")
+            outStream.use { out ->
+                epub.file.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+            }
+            Unit
+        }
+    }
+
     fun buildShareIntent(context: Context, epub: GeneratedEpub): Intent {
         val authority = "${context.packageName}.fileprovider"
         val contentUri = FileProvider.getUriForFile(context, authority, epub.file)
