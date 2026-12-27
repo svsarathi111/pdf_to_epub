@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,15 +21,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,6 +57,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +75,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.epub.EpubExportHelper
+import com.example.export.EpubToDocxExporter
+import com.example.export.EpubToPdfExporter
+import com.example.export.ExportedDocument
 import com.example.ocr.OcrEngineMode
 import com.example.ocr.OcrLanguage
 import com.example.ui.theme.NotoSansTamilFontFamily
@@ -103,6 +111,62 @@ fun ConverterScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.openExternalEpub(uri)
+        }
+    }
+
+    val epubExportPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.selectEpubForExport(uri)
+        }
+    }
+
+    val createPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(EpubToPdfExporter.MIME_PDF),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveExportedDocumentToUri(uri)
+        }
+    }
+
+    val createDocxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(EpubToDocxExporter.MIME_DOCX),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.saveExportedDocumentToUri(uri)
+        }
+    }
+
+    val saveExportedDocument: (ExportedDocument) -> Unit = { doc ->
+        if (doc.mimeType == EpubToDocxExporter.MIME_DOCX) {
+            createDocxLauncher.launch(doc.fileName)
+        } else {
+            createPdfLauncher.launch(doc.fileName)
+        }
+    }
+
+    val shareExportedDocument: (ExportedDocument) -> Unit = { doc ->
+        try {
+            val intent = EpubExportHelper.buildFileShareIntent(
+                context = context,
+                file = doc.file,
+                mimeType = doc.mimeType,
+                chooserTitle = "Share or open ${doc.fileName}",
+            )
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(
+                context,
+                "No app found to open or share this file.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                e.message ?: "Unable to share exported file.",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -531,6 +595,48 @@ fun ConverterScreen(
                                     .testTag("end_page_input"),
                             )
                         }
+
+                        // Structure detection toggle (enabled by default)
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !state.isBusy) {
+                                    viewModel.toggleDetectStructure(!state.detectStructure)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.structure_detect_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.structure_detect_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.detectStructure,
+                                    onCheckedChange = viewModel::toggleDetectStructure,
+                                    enabled = !state.isBusy,
+                                    modifier = Modifier.testTag("detect_structure_switch"),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -597,6 +703,25 @@ fun ConverterScreen(
                     }
                 }
 
+                // 6. Offline EPUB-to-PDF / Word (.docx) Converter Card
+                ExportEpubCard(
+                    selectedBook = state.selectedExportEpub,
+                    isLoadingBook = state.isLoadingExportEpub,
+                    isExporting = state.isExportingDocument,
+                    exportingFormatLabel = state.exportingFormatLabel,
+                    exportedDocument = state.exportedDocument,
+                    onPickEpub = {
+                        epubExportPickerLauncher.launch(
+                            arrayOf("application/epub+zip", "application/octet-stream")
+                        )
+                    },
+                    onConvertToPdf = { viewModel.convertEpubToPdf() },
+                    onConvertToDocx = { viewModel.convertEpubToDocx() },
+                    onSaveExportedAs = saveExportedDocument,
+                    onShareExported = shareExportedDocument,
+                    onDismissExported = viewModel::clearExportedDocument,
+                )
+
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
@@ -613,29 +738,71 @@ fun ConverterScreen(
         enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
     ) {
-        when {
-            externalSession != null && externalSession.pages.isNotEmpty() -> {
-                EpubPreviewScreen(
-                    bookTitle = externalSession.title,
-                    language = externalSession.language,
-                    pages = externalSession.pages,
-                    isExternalBook = true,
-                    hasUnsavedEdits = externalSession.hasUnsavedEdits,
-                    readerTheme = state.readerTheme,
-                    readerFontSizePx = state.readerFontSizePx,
-                    readerFontStyle = state.readerFontStyle,
-                    onReaderThemeChange = viewModel::updateReaderTheme,
-                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
-                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
-                    isRebuildingEpub = state.isRebuildingEpub,
-                    lastEditSavedToken = state.lastEditSavedToken,
-                    onUpdatePageText = viewModel::updatePageText,
-                    onSaveToOriginal = viewModel::saveExternalEditsToOriginal,
-                    onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
-                    onShareEpub = externalSession.rebuiltEpub?.let { epub ->
-                        {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                externalSession != null && externalSession.pages.isNotEmpty() -> {
+                    EpubPreviewScreen(
+                        bookTitle = externalSession.title,
+                        language = externalSession.language,
+                        pages = externalSession.pages,
+                        isExternalBook = true,
+                        hasUnsavedEdits = externalSession.hasUnsavedEdits,
+                        readerTheme = state.readerTheme,
+                        readerFontSizePx = state.readerFontSizePx,
+                        readerFontStyle = state.readerFontStyle,
+                        onReaderThemeChange = viewModel::updateReaderTheme,
+                        onReaderFontSizeChange = viewModel::updateReaderFontSize,
+                        onReaderFontStyleChange = viewModel::updateReaderFontStyle,
+                        isRebuildingEpub = state.isRebuildingEpub,
+                        lastEditSavedToken = state.lastEditSavedToken,
+                        onUpdatePageText = viewModel::updatePageText,
+                        onSaveToOriginal = viewModel::saveExternalEditsToOriginal,
+                        onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
+                        onShareEpub = externalSession.rebuiltEpub?.let { epub ->
+                            {
+                                try {
+                                    val shareIntent = EpubExportHelper.buildShareIntent(context, epub)
+                                    context.startActivity(shareIntent)
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        e.message ?: "Unable to share EPUB file.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        },
+                        onExportPdf = viewModel::convertActiveReaderBookToPdf,
+                        onExportDocx = viewModel::convertActiveReaderBookToDocx,
+                        isExportingDocument = state.isExportingDocument,
+                        bannerMessage = state.bannerMessage,
+                        bannerIsError = state.bannerIsError,
+                        onDismissBanner = viewModel::dismissBanner,
+                        onClose = viewModel::closePreview,
+                    )
+                }
+
+                completedState != null && state.extractedPages.isNotEmpty() -> {
+                    EpubPreviewScreen(
+                        bookTitle = completedState.title,
+                        language = completedState.language,
+                        pages = state.extractedPages,
+                        isExternalBook = false,
+                        hasUnsavedEdits = false,
+                        readerTheme = state.readerTheme,
+                        readerFontSizePx = state.readerFontSizePx,
+                        readerFontStyle = state.readerFontStyle,
+                        onReaderThemeChange = viewModel::updateReaderTheme,
+                        onReaderFontSizeChange = viewModel::updateReaderFontSize,
+                        onReaderFontStyleChange = viewModel::updateReaderFontStyle,
+                        isRebuildingEpub = state.isRebuildingEpub,
+                        lastEditSavedToken = state.lastEditSavedToken,
+                        onUpdatePageText = viewModel::updatePageText,
+                        onSaveToOriginal = null,
+                        onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
+                        onShareEpub = {
                             try {
-                                val shareIntent = EpubExportHelper.buildShareIntent(context, epub)
+                                val shareIntent = EpubExportHelper.buildShareIntent(context, completedState.epub)
                                 context.startActivity(shareIntent)
                             } catch (e: Exception) {
                                 Toast.makeText(
@@ -644,50 +811,41 @@ fun ConverterScreen(
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             }
-                        }
-                    },
-                    bannerMessage = state.bannerMessage,
-                    bannerIsError = state.bannerIsError,
-                    onDismissBanner = viewModel::dismissBanner,
-                    onClose = viewModel::closePreview,
-                )
+                        },
+                        onExportPdf = viewModel::convertActiveReaderBookToPdf,
+                        onExportDocx = viewModel::convertActiveReaderBookToDocx,
+                        isExportingDocument = state.isExportingDocument,
+                        bannerMessage = state.bannerMessage,
+                        bannerIsError = state.bannerIsError,
+                        onDismissBanner = viewModel::dismissBanner,
+                        onClose = viewModel::closePreview,
+                    )
+                }
             }
 
-            completedState != null && state.extractedPages.isNotEmpty() -> {
-                EpubPreviewScreen(
-                    bookTitle = completedState.title,
-                    language = completedState.language,
-                    pages = state.extractedPages,
-                    isExternalBook = false,
-                    hasUnsavedEdits = false,
-                    readerTheme = state.readerTheme,
-                    readerFontSizePx = state.readerFontSizePx,
-                    readerFontStyle = state.readerFontStyle,
-                    onReaderThemeChange = viewModel::updateReaderTheme,
-                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
-                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
-                    isRebuildingEpub = state.isRebuildingEpub,
-                    lastEditSavedToken = state.lastEditSavedToken,
-                    onUpdatePageText = viewModel::updatePageText,
-                    onSaveToOriginal = null,
-                    onSaveCopyToDownloads = viewModel::saveActiveReaderBookToDownloads,
-                    onShareEpub = {
-                        try {
-                            val shareIntent = EpubExportHelper.buildShareIntent(context, completedState.epub)
-                            context.startActivity(shareIntent)
-                        } catch (e: Exception) {
-                            Toast.makeText(
-                                context,
-                                e.message ?: "Unable to share EPUB file.",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                    bannerMessage = state.bannerMessage,
-                    bannerIsError = state.bannerIsError,
-                    onDismissBanner = viewModel::dismissBanner,
-                    onClose = viewModel::closePreview,
-                )
+            // Show Save As / Share actions right inside Reader if export completes there
+            AnimatedVisibility(
+                visible = state.exportedDocument != null && !state.isExportingDocument,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 76.dp)
+                    .widthIn(max = 520.dp),
+            ) {
+                state.exportedDocument?.let { doc ->
+                    ExportedDocumentReadyBanner(
+                        doc = doc,
+                        onSaveAs = { saveExportedDocument(doc) },
+                        onShare = { shareExportedDocument(doc) },
+                        onDismiss = viewModel::clearExportedDocument,
+                    )
+                }
             }
         }
     }

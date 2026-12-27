@@ -10,7 +10,9 @@ import java.io.IOException
 
 /**
  * 100% offline OCR engine backed by Tesseract4Android with zero network calls.
- * Lazily initializes TessBaseAPI using OEM_LSTM_ONLY for the selected language code.
+ * When `detectStructure == true`, iterates line-by-line via `ResultIterator` at
+ * `RIL_TEXTLINE` to classify headings (`<h1>`, `<h2>`), bullet lists, and English/Tamil
+ * numbered lists from bounding-box metrics.
  */
 class TesseractOcrEngine(
     private val tessdataManager: TessdataManager,
@@ -21,28 +23,99 @@ class TesseractOcrEngine(
     private var initializedLanguageCode: String? = null
 
     override suspend fun extractText(bitmap: Bitmap, language: OcrLanguage): String =
-        withContext(Dispatchers.IO) {
-            mutex.withLock {
-                tessdataManager.ensureBundledTessdataCopied()
+        extractPage(bitmap, language, detectStructure = false).plainText
 
-                val missing = tessdataManager.missingFilesFor(language)
-                if (missing.isNotEmpty()) {
-                    throw IOException(
-                        "Missing offline model file(s): ${missing.joinToString(", ")}. " +
-                            "Import them using the \"Import .traineddata\" button or switch to Online AI mode."
+    override suspend fun extractPage(
+        bitmap: Bitmap,
+        language: OcrLanguage,
+        detectStructure: Boolean,
+    ): ExtractedPageContent = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            tessdataManager.ensureBundledTessdataCopied()
+
+            val missing = tessdataManager.missingFilesFor(language)
+            if (missing.isNotEmpty()) {
+                throw IOException(
+                    "Missing offline model file(s): ${missing.joinToString(", ")}. " +
+                        "Import them using the \"Import .traineddata\" button or switch to Online AI mode."
+                )
+            }
+
+            val api = ensureInitialized(language)
+            api.setImage(bitmap)
+
+            try {
+                if (!detectStructure) {
+                    val plain = api.utF8Text.orEmpty().trim()
+                    return@withLock ExtractedPageContent(
+                        plainText = plain,
+                        structuredHtml = null,
+                        headings = emptyList(),
                     )
                 }
 
-                val api = ensureInitialized(language)
-                api.setImage(bitmap)
-                val extracted = try {
-                    api.utF8Text.orEmpty().trim()
-                } finally {
-                    api.clear()
+                // Trigger recognition before iterating layout lines.
+                api.getHOCRText(0)
+                val iterator = api.resultIterator
+                val collectedLines = mutableListOf<OcrLine>()
+
+                if (iterator != null) {
+                    try {
+                        iterator.begin()
+                        val level = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+                        do {
+                            val lineText = iterator.getUTF8Text(level).orEmpty().trim()
+                            if (lineText.isNotEmpty()) {
+                                val rect = iterator.getBoundingRect(level)
+                                if (rect != null) {
+                                    collectedLines.add(
+                                        OcrLine(
+                                            text = lineText,
+                                            top = rect.top,
+                                            bottom = rect.bottom,
+                                            left = rect.left,
+                                            right = rect.right,
+                                        )
+                                    )
+                                }
+                            }
+                        } while (iterator.next(level))
+                    } finally {
+                        try {
+                            iterator.delete()
+                        } catch (_: Throwable) {
+                            // Ignore native iterator cleanup errors
+                        }
+                    }
                 }
-                extracted
+
+                if (collectedLines.isEmpty()) {
+                    val fallback = api.utF8Text.orEmpty().trim()
+                    return@withLock ExtractedPageContent(
+                        plainText = fallback,
+                        structuredHtml = null,
+                        headings = emptyList(),
+                    )
+                }
+
+                val blocks = StructureDetector.classifyLines(
+                    rawLines = collectedLines,
+                    pageHeight = bitmap.height,
+                )
+                val plainText = StructureDetector.blocksToPlainText(blocks)
+                val html = StructureDetector.blocksToBodyHtml(blocks)
+                val headings = StructureDetector.extractHeadings(blocks)
+
+                ExtractedPageContent(
+                    plainText = plainText,
+                    structuredHtml = html,
+                    headings = headings,
+                )
+            } finally {
+                api.clear()
             }
         }
+    }
 
     override suspend fun release() {
         withContext(Dispatchers.IO) {

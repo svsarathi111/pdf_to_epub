@@ -107,4 +107,24 @@
     <string name="cd_save_changes">Save edited EPUB</string>
     <string name="reader_page_counter">%1$d / %2$d</string>
     <string name="reader_unsaved_edits">Unsaved edits</string>
+    <string name="reader_release_next">Release for page %1$d</string>
+    <string name="reader_release_prev">Release for page %1$d</string>
+    <string name="reader_pull_next">Pull up for page %1$d</string>
+    <string name="reader_pull_prev">Pull down for page %1$d</string>
+
+    <string name="structure_detect_title">Auto-detect Headings &amp; Lists</string>
+    <string name="structure_detect_subtitle">Detects h1/h2 headings, bullet lists, and English/Tamil numbered lists from OCR layout</string>
+
+    <string name="section_export_epub">Export / Convert EPUB</string>
+    <string name="export_epub_desc">Pick any .epub file offline to convert it to paginated PDF or editable Word (.docx)</string>
+    <string name="action_pick_epub_export">Select EPUB to Convert</string>
+    <string name="action_convert_to_pdf">Convert EPUB to PDF</string>
+    <string name="action_convert_to_docx">Convert EPUB to Word (.docx)</string>
+    <string name="action_save_file_as">Save As…</string>
+    <string name="action_share_file">Share / Open</string>
+    <string name="exporting_pdf">Generating PDF…</string>
+    <string name="exporting_docx">Generating Word (.docx)…</string>
+    <string name="export_ready_format">%1$s ready · %2$s</string>
+    <string name="menu_export_pdf">Convert to PDF</string>
+    <string name="menu_export_docx">Convert to Word (.docx)</string>
 </resources>

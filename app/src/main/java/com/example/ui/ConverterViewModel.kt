@@ -5,15 +5,22 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.epub.EpubBuilder
+import com.example.epub.EpubChapter
 import com.example.epub.EpubExportHelper
 import com.example.epub.EpubMetadata
 import com.example.epub.EpubReader
 import com.example.epub.GeneratedEpub
+import com.example.epub.LoadedEpubBook
+import com.example.export.EpubToDocxExporter
+import com.example.export.EpubToPdfExporter
+import com.example.export.ExportedDocument
+import com.example.ocr.DetectedHeading
 import com.example.ocr.EndpointPreferences
 import com.example.ocr.EndpointTestResult
 import com.example.ocr.OcrEngineMode
 import com.example.ocr.OcrLanguage
 import com.example.ocr.PageOcrEngine
+import com.example.ocr.PageOcrResult
 import com.example.ocr.PdfMetadata
 import com.example.ocr.PdfOcrProcessor
 import com.example.ocr.ReaderFontStyle
@@ -57,6 +64,8 @@ data class ExtractedPage(
     val pageNumber: Int,
     val text: String,
     val chapterTitle: String = "Page $pageNumber",
+    val structuredHtml: String? = null,
+    val headings: List<DetectedHeading> = emptyList(),
 )
 
 data class ExternalEpubSession(
@@ -85,9 +94,15 @@ data class ConverterUiState(
     val bookAuthor: String = "Unknown Author",
     val startPageInput: String = "",
     val endPageInput: String = "",
+    val detectStructure: Boolean = true,
     val extractedPages: List<ExtractedPage> = emptyList(),
     val externalEpubSession: ExternalEpubSession? = null,
     val isLoadingExternalEpub: Boolean = false,
+    val selectedExportEpub: LoadedEpubBook? = null,
+    val isLoadingExportEpub: Boolean = false,
+    val isExportingDocument: Boolean = false,
+    val exportingFormatLabel: String? = null,
+    val exportedDocument: ExportedDocument? = null,
     val showPreviewSheet: Boolean = false,
     val isRebuildingEpub: Boolean = false,
     val lastEditSavedToken: Long = 0L,
@@ -110,6 +125,8 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
     private val pdfProcessor = PdfOcrProcessor(appContext)
     private val epubBuilder = EpubBuilder()
     private val epubReader = EpubReader(appContext)
+    private val epubToPdfExporter = EpubToPdfExporter(appContext)
+    private val epubToDocxExporter = EpubToDocxExporter(appContext)
 
     private val tesseractEngine: PageOcrEngine = TesseractOcrEngine(tessdataManager)
     private val remoteAiEngine = RemoteAiOcrEngine(
@@ -297,6 +314,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleDetectStructure(enabled: Boolean) {
+        if (_uiState.value.isBusy) return
+        _uiState.update { it.copy(detectStructure = enabled) }
+    }
+
     fun startConversion() {
         val state = _uiState.value
         val pdf = state.selectedPdf ?: run {
@@ -341,6 +363,7 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
         val title = state.bookTitle.trim().ifEmpty { pdf.suggestedTitle }
         val author = state.bookAuthor.trim().ifEmpty { "Unknown Author" }
         val language = state.selectedLanguage
+        val detectStructure = state.detectStructure
 
         _uiState.update {
             it.copy(
@@ -367,6 +390,7 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     endPageInclusive = endPage,
                     language = language,
                     engine = activeEngine,
+                    detectStructure = detectStructure,
                     onProgress = { completedCount, total, pageResult ->
                         val nextPage = (completedCount + 1).coerceAtMost(total)
                         _uiState.update { current ->
@@ -374,6 +398,8 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                                 extractedPages = current.extractedPages + ExtractedPage(
                                     pageNumber = pageResult.pageNumber,
                                     text = pageResult.text,
+                                    structuredHtml = pageResult.structuredHtml,
+                                    headings = pageResult.headings,
                                 ),
                                 conversionState = ConversionState.Converting(
                                     currentPage = nextPage,
@@ -404,7 +430,14 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     ?.take(420)
                     .orEmpty()
 
-                val finalPages = results.map { ExtractedPage(it.pageNumber, it.text) }
+                val finalPages = results.map {
+                    ExtractedPage(
+                        pageNumber = it.pageNumber,
+                        text = it.text,
+                        structuredHtml = it.structuredHtml,
+                        headings = it.headings,
+                    )
+                }
 
                 _uiState.update {
                     it.copy(
@@ -495,6 +528,7 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         pageNumber = chapter.pageNumber,
                         text = chapter.text,
                         chapterTitle = chapter.title,
+                        structuredHtml = chapter.bodyHtml,
                     )
                 }
                 _uiState.update {
@@ -567,7 +601,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (external != null) {
             val updatedPages = external.pages.map { page ->
-                if (page.pageNumber == pageNumber) page.copy(text = newText) else page
+                if (page.pageNumber == pageNumber) {
+                    page.copy(text = newText, structuredHtml = null, headings = emptyList())
+                } else {
+                    page
+                }
             }
             if (updatedPages == external.pages) return
 
@@ -591,9 +629,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                             language = external.language,
                         ),
                         pages = updatedPages.map {
-                            com.example.ocr.PageOcrResult(
+                            PageOcrResult(
                                 pageNumber = it.pageNumber,
                                 text = it.text,
+                                structuredHtml = it.structuredHtml,
+                                headings = it.headings,
                             )
                         },
                     )
@@ -624,7 +664,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
 
         val completed = currentState.conversionState as? ConversionState.Completed ?: return
         val updatedPages = currentState.extractedPages.map { page ->
-            if (page.pageNumber == pageNumber) page.copy(text = newText) else page
+            if (page.pageNumber == pageNumber) {
+                page.copy(text = newText, structuredHtml = null, headings = emptyList())
+            } else {
+                page
+            }
         }
         if (updatedPages == currentState.extractedPages) return
 
@@ -649,9 +693,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         language = language,
                     ),
                     pages = updatedPages.map {
-                        com.example.ocr.PageOcrResult(
+                        PageOcrResult(
                             pageNumber = it.pageNumber,
                             text = it.text,
+                            structuredHtml = it.structuredHtml,
+                            headings = it.headings,
                         )
                     },
                 )
@@ -704,7 +750,12 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         language = external.language,
                     ),
                     pages = external.pages.map {
-                        com.example.ocr.PageOcrResult(it.pageNumber, it.text)
+                        PageOcrResult(
+                            pageNumber = it.pageNumber,
+                            text = it.text,
+                            structuredHtml = it.structuredHtml,
+                            headings = it.headings,
+                        )
                     },
                 )
 
@@ -768,7 +819,12 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         language = external.language,
                     ),
                     pages = external.pages.map {
-                        com.example.ocr.PageOcrResult(it.pageNumber, it.text)
+                        PageOcrResult(
+                            pageNumber = it.pageNumber,
+                            text = it.text,
+                            structuredHtml = it.structuredHtml,
+                            headings = it.headings,
+                        )
                     },
                 )
                 EpubExportHelper.saveToDownloads(appContext, epub).fold(
@@ -806,6 +862,192 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+    }
+
+    fun selectEpubForExport(uri: Uri) {
+        if (_uiState.value.isLoadingExportEpub || _uiState.value.isExportingDocument) return
+        _uiState.update {
+            it.copy(
+                isLoadingExportEpub = true,
+                exportedDocument = null,
+                bannerMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val loaded = epubReader.readFromUri(uri)
+                _uiState.update {
+                    it.copy(
+                        isLoadingExportEpub = false,
+                        selectedExportEpub = loaded,
+                        bannerMessage = "Loaded ${loaded.fileName} (${loaded.chapters.size} pages) for export.",
+                        bannerIsError = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingExportEpub = false,
+                        bannerMessage = e.message ?: "Unable to read the selected EPUB file.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun convertEpubToPdf(book: LoadedEpubBook? = _uiState.value.selectedExportEpub) {
+        val target = book ?: run {
+            showErrorBanner("Select an EPUB file first.")
+            return
+        }
+        if (_uiState.value.isExportingDocument) return
+        _uiState.update {
+            it.copy(
+                isExportingDocument = true,
+                exportingFormatLabel = "PDF",
+                exportedDocument = null,
+                bannerMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val exported = epubToPdfExporter.export(target)
+                _uiState.update {
+                    it.copy(
+                        isExportingDocument = false,
+                        exportingFormatLabel = null,
+                        exportedDocument = exported,
+                        bannerMessage = "PDF ready: ${exported.fileName}",
+                        bannerIsError = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExportingDocument = false,
+                        exportingFormatLabel = null,
+                        bannerMessage = e.message ?: "Failed to export EPUB to PDF.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun convertEpubToDocx(book: LoadedEpubBook? = _uiState.value.selectedExportEpub) {
+        val target = book ?: run {
+            showErrorBanner("Select an EPUB file first.")
+            return
+        }
+        if (_uiState.value.isExportingDocument) return
+        _uiState.update {
+            it.copy(
+                isExportingDocument = true,
+                exportingFormatLabel = "DOCX",
+                exportedDocument = null,
+                bannerMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val exported = epubToDocxExporter.export(target)
+                _uiState.update {
+                    it.copy(
+                        isExportingDocument = false,
+                        exportingFormatLabel = null,
+                        exportedDocument = exported,
+                        bannerMessage = "Word document ready: ${exported.fileName}",
+                        bannerIsError = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExportingDocument = false,
+                        exportingFormatLabel = null,
+                        bannerMessage = e.message ?: "Failed to export EPUB to Word (.docx).",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun convertActiveReaderBookToPdf() {
+        val book = buildActiveReaderBook() ?: run {
+            showErrorBanner("No active EPUB book to export.")
+            return
+        }
+        convertEpubToPdf(book)
+    }
+
+    fun convertActiveReaderBookToDocx() {
+        val book = buildActiveReaderBook() ?: run {
+            showErrorBanner("No active EPUB book to export.")
+            return
+        }
+        convertEpubToDocx(book)
+    }
+
+    fun saveExportedDocumentToUri(targetUri: Uri) {
+        val doc = _uiState.value.exportedDocument ?: return
+        viewModelScope.launch {
+            EpubExportHelper.copyFileToUri(appContext, doc.file, targetUri).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            bannerMessage = "Saved ${doc.fileName}",
+                            bannerIsError = false,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    showErrorBanner(error.message ?: "Failed to save exported file.")
+                },
+            )
+        }
+    }
+
+    fun clearExportedDocument() {
+        _uiState.update { it.copy(exportedDocument = null) }
+    }
+
+    private fun buildActiveReaderBook(): LoadedEpubBook? {
+        val state = _uiState.value
+        val external = state.externalEpubSession
+        if (external != null && external.pages.isNotEmpty()) {
+            return LoadedEpubBook(
+                title = external.title,
+                author = external.author,
+                language = external.language,
+                fileName = external.fileName,
+                chapters = external.pages.sortedBy { it.pageNumber }.map { page ->
+                    EpubChapter(
+                        pageNumber = page.pageNumber,
+                        title = page.chapterTitle,
+                        text = page.text,
+                        bodyHtml = page.structuredHtml,
+                    )
+                },
+            )
+        }
+        val completed = state.conversionState as? ConversionState.Completed ?: return null
+        if (state.extractedPages.isEmpty()) return null
+        return LoadedEpubBook(
+            title = completed.title,
+            author = state.bookAuthor.trim().ifEmpty { "Unknown Author" },
+            language = completed.language,
+            fileName = completed.epub.fileName,
+            chapters = state.extractedPages.sortedBy { it.pageNumber }.map { page ->
+                EpubChapter(
+                    pageNumber = page.pageNumber,
+                    title = page.chapterTitle,
+                    text = page.text,
+                    bodyHtml = page.structuredHtml,
+                )
+            },
+        )
     }
 
     fun resetForAnotherConversion() {

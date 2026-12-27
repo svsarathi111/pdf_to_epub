@@ -1,7 +1,9 @@
 package com.example.epub
 
+import com.example.ocr.DetectedHeading
 import com.example.ocr.OcrLanguage
 import com.example.ocr.PageOcrResult
+import com.example.ocr.StructureDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -29,9 +31,18 @@ data class GeneratedEpub(
     val fileSizeBytes: Long,
 )
 
+private data class TocEntry(
+    val label: String,
+    val href: String,
+    val level: Int, // 1 or 2
+)
+
 /**
  * Self-contained pure Kotlin EPUB 3.0 generator using [ZipOutputStream].
- * Guarantees that `mimetype` is written first as an uncompressed STORED entry.
+ * - Writes `mimetype` first as an uncompressed STORED entry.
+ * - Zero-pads internal page filenames (`page_0001.xhtml`, `page_0002.xhtml`, ...) so every
+ *   reader and archive viewer preserves exact numeric order.
+ * - Populates both `nav.xhtml` (EPUB 3) and `toc.ncx` (EPUB 2) from detected `<h1>`/`<h2>` tags.
  */
 class EpubBuilder {
 
@@ -63,6 +74,8 @@ class EpubBuilder {
         fun pageEntryName(index: Int): String =
             "page_${(index + 1).toString().padStart(padWidth, '0')}.xhtml"
 
+        val tocEntries = buildTocEntries(sortedPages, ::pageEntryName)
+
         FileOutputStream(outputFile).buffered().use { fos ->
             ZipOutputStream(fos, StandardCharsets.UTF_8).use { zip ->
                 // 1. EPUB Spec requirement: `mimetype` MUST be first and uncompressed (STORED).
@@ -85,6 +98,7 @@ class EpubBuilder {
                             pageNumber = page.pageNumber,
                             text = page.text,
                             xmlLang = xmlLang,
+                            structuredHtml = page.structuredHtml,
                         ),
                     )
                 }
@@ -95,13 +109,23 @@ class EpubBuilder {
                     "OEBPS/nav.xhtml",
                     buildNavXhtml(
                         bookTitle = safeTitle,
-                        pages = sortedPages,
+                        tocEntries = tocEntries,
                         xmlLang = xmlLang,
-                        pageFileName = ::pageEntryName,
                     ),
                 )
 
-                // 6. OEBPS/content.opf (package document)
+                // 6. OEBPS/toc.ncx (EPUB 2 backwards-compatibility navigation)
+                writeUtf8Entry(
+                    zip,
+                    "OEBPS/toc.ncx",
+                    buildTocNcx(
+                        bookId = bookId,
+                        bookTitle = safeTitle,
+                        tocEntries = tocEntries,
+                    ),
+                )
+
+                // 7. OEBPS/content.opf (package document)
                 writeUtf8Entry(
                     zip,
                     "OEBPS/content.opf",
@@ -124,6 +148,44 @@ class EpubBuilder {
             pageCount = sortedPages.size,
             fileSizeBytes = outputFile.length(),
         )
+    }
+
+    private fun buildTocEntries(
+        sortedPages: List<PageOcrResult>,
+        pageFileName: (Int) -> String,
+    ): List<TocEntry> {
+        val headingEntries = mutableListOf<TocEntry>()
+        sortedPages.forEachIndexed { index, page ->
+            val fileName = pageFileName(index)
+            val headings = page.headings.ifEmpty {
+                page.structuredHtml?.let { html ->
+                    StructureDetector.extractHeadings(StructureDetector.parseHtmlToBlocks(html))
+                }.orEmpty()
+            }
+            if (headings.isNotEmpty()) {
+                headings.forEachIndexed { hIdx, heading ->
+                    headingEntries.add(
+                        TocEntry(
+                            label = heading.text,
+                            href = "$fileName#h-${hIdx + 1}",
+                            level = heading.level.coerceIn(1, 2),
+                        )
+                    )
+                }
+            }
+        }
+
+        // Fall back to page-level TOC entries when no headings were detected.
+        if (headingEntries.isNotEmpty()) {
+            return headingEntries
+        }
+        return sortedPages.mapIndexed { index, page ->
+            TocEntry(
+                label = "Page ${page.pageNumber}",
+                href = pageFileName(index),
+                level = 1,
+            )
+        }
     }
 
     private fun writeStoredEntry(zip: ZipOutputStream, entryName: String, content: ByteArray) {
@@ -162,26 +224,50 @@ class EpubBuilder {
           margin: 0;
           padding: 0;
           font-family: "Noto Sans Tamil", "Noto Serif Tamil", "Latha", "Nirmala UI", "Georgia", serif;
-          line-height: 1.6;
-          font-size: 1em;
           color: #1c1b19;
           background-color: transparent;
         }
 
         body {
-          padding: 1.2em 1em 2em 1em;
+          font-size: 1em;
+          line-height: 1.65;
+          margin: 5%;
         }
 
-        h1, h2 {
+        h1 {
+          font-size: 1.75em;
+          font-weight: bold;
+          margin-top: 1.4em;
+          margin-bottom: 0.6em;
+          line-height: 1.3;
+        }
+
+        h2 {
+          font-size: 1.35em;
+          font-weight: bold;
+          margin-top: 1.2em;
+          margin-bottom: 0.5em;
           line-height: 1.35;
-          margin-top: 0;
-          margin-bottom: 0.75em;
-          font-weight: 600;
+        }
+
+        ul, ol {
+          margin: 0.6em 0 0.8em 1.5em;
+          padding-left: 1em;
+        }
+
+        ol.tamil-ol {
+          list-style-type: none;
+          padding-left: 0.25em;
+        }
+
+        li {
+          margin-bottom: 0.4em;
         }
 
         p {
-          margin: 0 0 0.85em 0;
-          text-align: left;
+          margin-top: 0;
+          margin-bottom: 0.8em;
+          text-align: justify;
           word-wrap: break-word;
           overflow-wrap: break-word;
         }
@@ -200,6 +286,7 @@ class EpubBuilder {
         .empty-page {
           font-style: italic;
           color: #77726a;
+          text-align: left;
         }
 
         nav ol {
@@ -212,6 +299,11 @@ class EpubBuilder {
           margin-bottom: 0.45em;
         }
 
+        nav li.toc-level-2 {
+          padding-left: 1.2em;
+          font-size: 0.94em;
+        }
+
         nav a {
           color: inherit;
           text-decoration: none;
@@ -222,7 +314,7 @@ class EpubBuilder {
 
     /**
      * Produces a self-contained XHTML document styled with the exact EPUB stylesheet
-     * plus optional reader theme colors for the built-in WebView previewer.
+     * plus reader theme colors and bundled fonts for the built-in WebView previewer.
      */
     fun buildPreviewHtml(
         bookTitle: String,
@@ -237,8 +329,9 @@ class EpubBuilder {
         fontFamilyCss: String = "\"BundledNotoTamil\", \"Noto Sans Tamil\", \"Plus Jakarta Sans\", sans-serif",
         lineHeight: Float = 1.65f,
         chapterHeading: String = "Page $pageNumber",
+        structuredHtml: String? = null,
     ): String {
-        val bodyHtml = formatParagraphs(text)
+        val bodyHtml = structuredHtml?.takeIf { it.isNotBlank() } ?: formatParagraphs(text)
         val baseCss = buildStylesheet()
         return """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -277,7 +370,7 @@ class EpubBuilder {
                   -webkit-font-smoothing: antialiased;
                 }
                 body {
-                  padding: 20px 22px 48px 22px;
+                  padding: 72px 22px 84px 22px;
                   max-width: 700px;
                   margin: 0 auto;
                 }
@@ -305,8 +398,9 @@ class EpubBuilder {
         pageNumber: Int,
         text: String,
         xmlLang: String,
+        structuredHtml: String? = null,
     ): String {
-        val bodyHtml = formatParagraphs(text)
+        val bodyHtml = structuredHtml?.takeIf { it.isNotBlank() } ?: formatParagraphs(text)
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE html>
@@ -328,14 +422,13 @@ class EpubBuilder {
 
     private fun buildNavXhtml(
         bookTitle: String,
-        pages: List<PageOcrResult>,
+        tocEntries: List<TocEntry>,
         xmlLang: String,
-        pageFileName: (Int) -> String,
     ): String {
-        val items = pages.mapIndexed { index, page ->
-            val fileName = pageFileName(index)
-            """      <li><a href="$fileName">Page ${page.pageNumber}</a></li>"""
-        }.joinToString("\n")
+        val items = tocEntries.joinToString("\n") { entry ->
+            val cls = if (entry.level >= 2) """ class="toc-level-2"""" else ""
+            """      <li$cls><a href="${escapeXml(entry.href)}">${escapeXml(entry.label)}</a></li>"""
+        }
 
         return """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -358,6 +451,38 @@ class EpubBuilder {
         """.trimIndent()
     }
 
+    private fun buildTocNcx(
+        bookId: String,
+        bookTitle: String,
+        tocEntries: List<TocEntry>,
+    ): String {
+        val navPoints = tocEntries.mapIndexed { index, entry ->
+            val playOrder = index + 1
+            """
+                <navPoint id="navPoint-$playOrder" playOrder="$playOrder">
+                  <navLabel><text>${escapeXml(entry.label)}</text></navLabel>
+                  <content src="${escapeXml(entry.href)}"/>
+                </navPoint>
+            """.trimIndent()
+        }.joinToString("\n")
+
+        return """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+              <head>
+                <meta name="dtb:uid" content="${escapeXml(bookId)}"/>
+                <meta name="dtb:depth" content="2"/>
+                <meta name="dtb:totalPageCount" content="0"/>
+                <meta name="dtb:maxPageNumber" content="0"/>
+              </head>
+              <docTitle><text>${escapeXml(bookTitle)}</text></docTitle>
+              <navMap>
+            $navPoints
+              </navMap>
+            </ncx>
+        """.trimIndent()
+    }
+
     private fun buildContentOpf(
         bookId: String,
         title: String,
@@ -369,6 +494,7 @@ class EpubBuilder {
     ): String {
         val manifestItems = buildString {
             appendLine("""    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>""")
+            appendLine("""    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>""")
             appendLine("""    <item id="style" href="style.css" media-type="text/css"/>""")
             for (index in 0 until pageCount) {
                 val idNum = index + 1
@@ -394,7 +520,7 @@ class EpubBuilder {
               <manifest>
             $manifestItems
               </manifest>
-              <spine>
+              <spine toc="ncx">
             $spineItems
               </spine>
             </package>
@@ -418,34 +544,13 @@ class EpubBuilder {
 
         return paragraphs.joinToString("\n    ") { block ->
             val lines = block.split("\n").joinToString("<br/>\n      ") { line ->
-                escapeXml(stripInvalidXmlChars(line.trim()))
+                escapeXml(StructureDetector.stripInvalidXmlChars(line.trim()))
             }
             "<p>$lines</p>"
         }
     }
 
-    private fun stripInvalidXmlChars(input: String): String =
-        buildString(input.length) {
-            for (ch in input) {
-                val valid = ch == '\t' || ch == '\n' || ch == '\r' ||
-                    (ch.code in 0x20..0xD7FF) || (ch.code in 0xE000..0xFFFD)
-                if (valid) append(ch)
-            }
-        }
-
-    private fun escapeXml(input: String): String =
-        buildString(input.length + 16) {
-            for (ch in input) {
-                when (ch) {
-                    '&' -> append("&amp;")
-                    '<' -> append("&lt;")
-                    '>' -> append("&gt;")
-                    '"' -> append("&quot;")
-                    '\'' -> append("&apos;")
-                    else -> append(ch)
-                }
-            }
-        }
+    private fun escapeXml(input: String): String = StructureDetector.escapeXml(input)
 
     private fun sanitizeFileName(raw: String): String {
         val cleaned = raw

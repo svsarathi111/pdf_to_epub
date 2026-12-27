@@ -84,16 +84,46 @@ object EpubExportHelper {
         }
     }
 
-    fun buildShareIntent(context: Context, epub: GeneratedEpub): Intent {
+    suspend fun copyFileToUri(
+        context: Context,
+        sourceFile: File,
+        targetUri: android.net.Uri,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val outStream = context.contentResolver.openOutputStream(targetUri, "wt")
+                ?: throw IOException("Unable to write to the chosen destination.")
+            outStream.use { out ->
+                sourceFile.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+            }
+            Unit
+        }
+    }
+
+    fun buildFileShareIntent(
+        context: Context,
+        file: File,
+        mimeType: String,
+        chooserTitle: String,
+    ): Intent {
         val authority = "${context.packageName}.fileprovider"
-        val contentUri = FileProvider.getUriForFile(context, authority, epub.file)
+        val contentUri = FileProvider.getUriForFile(context, authority, file)
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = EpubBuilder.EPUB_MIME_TYPE
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
-            putExtra(Intent.EXTRA_TITLE, epub.fileName)
+            putExtra(Intent.EXTRA_TITLE, file.name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return Intent.createChooser(shareIntent, "Share or open EPUB")
+        return Intent.createChooser(shareIntent, chooserTitle)
     }
+
+    fun buildShareIntent(context: Context, epub: GeneratedEpub): Intent =
+        buildFileShareIntent(
+            context = context,
+            file = epub.file,
+            mimeType = EpubBuilder.EPUB_MIME_TYPE,
+            chooserTitle = "Share or open EPUB",
+        )
 }

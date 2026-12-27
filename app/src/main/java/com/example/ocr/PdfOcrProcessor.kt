@@ -27,10 +27,12 @@ data class PdfMetadata(
 data class PageOcrResult(
     val pageNumber: Int,
     val text: String,
+    val structuredHtml: String? = null,
+    val headings: List<DetectedHeading> = emptyList(),
 )
 
 /**
- * Inspects PDFs and renders each page at high resolution (~2.2x-2.5x scale on a white canvas)
+ * Inspects PDFs and renders each page at high resolution (~2.5x scale on a white canvas)
  * before delegating OCR to the active [PageOcrEngine]. Bitmaps are recycled immediately after OCR
  * to avoid OutOfMemoryError on large books.
  */
@@ -71,6 +73,7 @@ class PdfOcrProcessor(private val context: Context) {
         startPageInclusive: Int,
         endPageInclusive: Int,
         language: OcrLanguage,
+        detectStructure: Boolean,
         engine: PageOcrEngine,
         onProgress: suspend (completedCount: Int, totalCount: Int, pageResult: PageOcrResult) -> Unit,
     ): List<PageOcrResult> = withContext(Dispatchers.IO) {
@@ -89,8 +92,8 @@ class PdfOcrProcessor(private val context: Context) {
                     currentCoroutineContext().ensureActive()
 
                     val bitmap = renderPageToWhiteBitmap(renderer, pageNumber - 1)
-                    val extractedText = try {
-                        engine.extractText(bitmap, language)
+                    val pageContent = try {
+                        engine.extractPage(bitmap, language, detectStructure)
                     } finally {
                         if (!bitmap.isRecycled) {
                             bitmap.recycle()
@@ -101,7 +104,9 @@ class PdfOcrProcessor(private val context: Context) {
 
                     val pageResult = PageOcrResult(
                         pageNumber = pageNumber,
-                        text = extractedText,
+                        text = pageContent.plainText,
+                        structuredHtml = pageContent.structuredHtml,
+                        headings = pageContent.headings,
                     )
                     results.add(pageResult)
                     onProgress(results.size, totalToProcess, pageResult)

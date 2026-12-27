@@ -41,11 +41,27 @@ enum class OcrLanguage(
     }
 }
 
+data class ExtractedPageContent(
+    val plainText: String,
+    val structuredHtml: String? = null,
+    val headings: List<DetectedHeading> = emptyList(),
+)
+
 /**
- * Modular contract for converting a rendered PDF page Bitmap into UTF-8 text.
- * Implementations can run locally on-device (Tesseract) or remotely via HTTP API.
+ * Modular contract for converting a rendered PDF page Bitmap into UTF-8 text
+ * and optional semantic HTML structure blocks (headings, bullet lists, numbered lists).
  */
 interface PageOcrEngine {
     suspend fun extractText(bitmap: Bitmap, language: OcrLanguage): String
+
+    suspend fun extractPage(
+        bitmap: Bitmap,
+        language: OcrLanguage,
+        detectStructure: Boolean = true,
+    ): ExtractedPageContent {
+        val text = extractText(bitmap, language)
+        return ExtractedPageContent(plainText = text, structuredHtml = null, headings = emptyList())
+    }
+
     suspend fun release() {}
 }

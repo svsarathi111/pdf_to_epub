@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Xml
 import com.example.ocr.OcrLanguage
+import com.example.ocr.StructureDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -18,6 +19,7 @@ data class EpubChapter(
     val pageNumber: Int,
     val title: String,
     val text: String,
+    val bodyHtml: String? = null,
 )
 
 data class LoadedEpubBook(
@@ -139,11 +141,13 @@ class EpubReader(private val context: Context) {
             val rawHtml = htmlBytes.toString(Charsets.UTF_8)
             val parsed = extractReadableChapter(rawHtml, fallbackIndex = index + 1)
             if (parsed.text.isNotBlank() || orderedChapterPaths.size == 1) {
+                val sanitizedHtml = StructureDetector.sanitizeSemanticHtml(rawHtml).ifBlank { null }
                 chapters.add(
                     EpubChapter(
                         pageNumber = chapters.size + 1,
                         title = parsed.title,
                         text = parsed.text.ifBlank { "[No readable text in this section]" },
+                        bodyHtml = sanitizedHtml,
                     )
                 )
             }
