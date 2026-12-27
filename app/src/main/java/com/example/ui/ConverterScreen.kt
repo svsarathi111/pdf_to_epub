@@ -9,6 +9,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Description
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -94,6 +98,14 @@ fun ConverterScreen(
         }
     }
 
+    val epubPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.openExternalEpub(uri)
+        }
+    }
+
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -117,6 +129,78 @@ fun ConverterScreen(
             ) {
                 // 1. Editorial Hero Banner
                 EditorialHeroBanner(engineMode = state.engineMode)
+
+                // Quick action: Open any .epub file from device directly in the built-in Reader
+                Surface(
+                    onClick = {
+                        epubPickerLauncher.launch(
+                            arrayOf("application/epub+zip", "application/octet-stream")
+                        )
+                    },
+                    enabled = !state.isLoadingExternalEpub,
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_system_epub_button"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.secondary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (state.isLoadingExternalEpub) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSecondary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                    contentDescription = stringResource(R.string.cd_open_epub),
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.action_open_epub_file),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = stringResource(R.string.open_epub_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
 
                 // Status / error notification banner
                 AnimatedVisibility(
@@ -462,6 +546,7 @@ fun ConverterScreen(
                     is ConversionState.Completed -> {
                         CompletedEpubCard(
                             state = convState,
+                            onPreviewAndEdit = viewModel::openPreview,
                             onSaveToDownloads = viewModel::saveEpubToDownloads,
                             onShareEpub = {
                                 try {
@@ -513,6 +598,58 @@ fun ConverterScreen(
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    // Full-screen EPUB Reader / Previewer & Quick Text Editor overlay
+    val externalSession = state.externalEpubSession
+    val completedState = state.conversionState as? ConversionState.Completed
+    val hasExternalBook = externalSession != null && externalSession.pages.isNotEmpty()
+    val hasConvertedBook = completedState != null && state.extractedPages.isNotEmpty()
+
+    AnimatedVisibility(
+        visible = state.showPreviewSheet && (hasExternalBook || hasConvertedBook),
+        enter = slideInVertically(initialOffsetY = { it / 6 }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+    ) {
+        when {
+            externalSession != null && externalSession.pages.isNotEmpty() -> {
+                EpubPreviewScreen(
+                    bookTitle = externalSession.title,
+                    language = externalSession.language,
+                    pages = externalSession.pages,
+                    isReadOnlyViewer = true,
+                    readerTheme = state.readerTheme,
+                    readerFontSizePx = state.readerFontSizePx,
+                    readerFontStyle = state.readerFontStyle,
+                    onReaderThemeChange = viewModel::updateReaderTheme,
+                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
+                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
+                    isRebuildingEpub = false,
+                    lastEditSavedToken = 0L,
+                    onUpdatePageText = { _, _ -> },
+                    onClose = viewModel::closePreview,
+                )
+            }
+
+            completedState != null && state.extractedPages.isNotEmpty() -> {
+                EpubPreviewScreen(
+                    bookTitle = completedState.title,
+                    language = completedState.language,
+                    pages = state.extractedPages,
+                    isReadOnlyViewer = false,
+                    readerTheme = state.readerTheme,
+                    readerFontSizePx = state.readerFontSizePx,
+                    readerFontStyle = state.readerFontStyle,
+                    onReaderThemeChange = viewModel::updateReaderTheme,
+                    onReaderFontSizeChange = viewModel::updateReaderFontSize,
+                    onReaderFontStyleChange = viewModel::updateReaderFontStyle,
+                    isRebuildingEpub = state.isRebuildingEpub,
+                    lastEditSavedToken = state.lastEditSavedToken,
+                    onUpdatePageText = viewModel::updatePageText,
+                    onClose = viewModel::closePreview,
+                )
             }
         }
     }

@@ -148,7 +148,7 @@ class EpubBuilder {
         </container>
     """.trimIndent()
 
-    private fun buildStylesheet(): String = """
+    fun buildStylesheet(): String = """
         @charset "UTF-8";
 
         html, body {
@@ -213,7 +213,87 @@ class EpubBuilder {
         }
     """.trimIndent()
 
-    private fun buildPageXhtml(
+    /**
+     * Produces a self-contained XHTML document styled with the exact EPUB stylesheet
+     * plus optional reader theme colors for the built-in WebView previewer.
+     */
+    fun buildPreviewHtml(
+        bookTitle: String,
+        pageNumber: Int,
+        text: String,
+        xmlLang: String,
+        backgroundHex: String,
+        textHex: String,
+        mutedHex: String,
+        borderHex: String,
+        fontSizePx: Int = 17,
+        fontFamilyCss: String = "\"BundledNotoTamil\", \"Noto Sans Tamil\", \"Plus Jakarta Sans\", sans-serif",
+        lineHeight: Float = 1.65f,
+        chapterHeading: String = "Page $pageNumber",
+    ): String {
+        val bodyHtml = formatParagraphs(text)
+        val baseCss = buildStylesheet()
+        return """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE html>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$xmlLang" lang="$xmlLang">
+            <head>
+              <meta charset="UTF-8"/>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes"/>
+              <title>${escapeXml(bookTitle)} — ${escapeXml(chapterHeading)}</title>
+              <style>
+                @font-face {
+                  font-family: "BundledNotoTamil";
+                  src: url("file:///android_res/font/noto_sans_tamil.ttf") format("truetype");
+                  font-weight: 400;
+                  font-style: normal;
+                }
+                @font-face {
+                  font-family: "BundledPlayfair";
+                  src: url("file:///android_res/font/playfair_display.ttf") format("truetype");
+                  font-weight: 400;
+                  font-style: normal;
+                }
+                @font-face {
+                  font-family: "BundledJakarta";
+                  src: url("file:///android_res/font/plus_jakarta_sans.ttf") format("truetype");
+                  font-weight: 400;
+                  font-style: normal;
+                }
+                $baseCss
+                html, body {
+                  background-color: $backgroundHex;
+                  color: $textHex;
+                  font-family: $fontFamilyCss;
+                  font-size: ${fontSizePx}px;
+                  line-height: $lineHeight;
+                  -webkit-font-smoothing: antialiased;
+                }
+                body {
+                  padding: 20px 22px 48px 22px;
+                  max-width: 700px;
+                  margin: 0 auto;
+                }
+                .page-marker {
+                  color: $mutedHex;
+                  border-bottom-color: $borderHex;
+                }
+                .empty-page {
+                  color: $mutedHex;
+                }
+              </style>
+            </head>
+            <body>
+              <section id="page-$pageNumber">
+                <div class="page-marker">${escapeXml(chapterHeading)}</div>
+                $bodyHtml
+              </section>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    fun buildPageXhtml(
         bookTitle: String,
         pageNumber: Int,
         text: String,

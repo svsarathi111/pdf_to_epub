@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.epub.EpubBuilder
 import com.example.epub.EpubExportHelper
 import com.example.epub.EpubMetadata
+import com.example.epub.EpubReader
 import com.example.epub.GeneratedEpub
 import com.example.ocr.EndpointPreferences
 import com.example.ocr.EndpointTestResult
@@ -15,6 +16,7 @@ import com.example.ocr.OcrLanguage
 import com.example.ocr.PageOcrEngine
 import com.example.ocr.PdfMetadata
 import com.example.ocr.PdfOcrProcessor
+import com.example.ocr.ReaderFontStyle
 import com.example.ocr.RemoteAiOcrEngine
 import com.example.ocr.TessdataManager
 import com.example.ocr.TessdataStatus
@@ -51,6 +53,20 @@ sealed interface ConversionState {
     data class Error(val message: String) : ConversionState
 }
 
+data class ExtractedPage(
+    val pageNumber: Int,
+    val text: String,
+    val chapterTitle: String = "Page $pageNumber",
+)
+
+data class ExternalEpubSession(
+    val title: String,
+    val author: String,
+    val language: OcrLanguage,
+    val fileName: String,
+    val pages: List<ExtractedPage>,
+)
+
 data class ConverterUiState(
     val engineMode: OcrEngineMode = OcrEngineMode.OFFLINE_TESSERACT,
     val selectedLanguage: OcrLanguage = OcrLanguage.TAMIL,
@@ -66,6 +82,15 @@ data class ConverterUiState(
     val bookAuthor: String = "Unknown Author",
     val startPageInput: String = "",
     val endPageInput: String = "",
+    val extractedPages: List<ExtractedPage> = emptyList(),
+    val externalEpubSession: ExternalEpubSession? = null,
+    val isLoadingExternalEpub: Boolean = false,
+    val showPreviewSheet: Boolean = false,
+    val isRebuildingEpub: Boolean = false,
+    val lastEditSavedToken: Long = 0L,
+    val readerTheme: ReaderTheme = ReaderTheme.LIGHT,
+    val readerFontSizePx: Int = 17,
+    val readerFontStyle: ReaderFontStyle = ReaderFontStyle.TAMIL_SANS,
     val conversionState: ConversionState = ConversionState.Idle,
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
@@ -81,6 +106,7 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
     private val tessdataManager = TessdataManager(appContext)
     private val pdfProcessor = PdfOcrProcessor(appContext)
     private val epubBuilder = EpubBuilder()
+    private val epubReader = EpubReader(appContext)
 
     private val tesseractEngine: PageOcrEngine = TesseractOcrEngine(tessdataManager)
     private val remoteAiEngine = RemoteAiOcrEngine(
@@ -102,6 +128,9 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     selectedLanguage = saved.language,
                     endpointUrl = saved.endpointUrl,
                     apiKey = saved.apiKey,
+                    readerTheme = ReaderTheme.fromId(saved.readerThemeId),
+                    readerFontSizePx = saved.readerFontSizePx,
+                    readerFontStyle = saved.readerFontStyle,
                 )
             }
         }
@@ -228,6 +257,8 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         bookTitle = metadata.suggestedTitle,
                         startPageInput = "1",
                         endPageInput = metadata.pageCount.toString(),
+                        extractedPages = emptyList(),
+                        showPreviewSheet = false,
                         conversionState = ConversionState.Idle,
                         bannerMessage = null,
                     )
@@ -311,6 +342,9 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 bannerMessage = null,
+                extractedPages = emptyList(),
+                showPreviewSheet = false,
+                lastEditSavedToken = 0L,
                 conversionState = ConversionState.Converting(
                     currentPage = 1,
                     totalPages = totalPages,
@@ -334,6 +368,10 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                         val nextPage = (completedCount + 1).coerceAtMost(total)
                         _uiState.update { current ->
                             current.copy(
+                                extractedPages = current.extractedPages + ExtractedPage(
+                                    pageNumber = pageResult.pageNumber,
+                                    text = pageResult.text,
+                                ),
                                 conversionState = ConversionState.Converting(
                                     currentPage = nextPage,
                                     totalPages = total,
@@ -363,8 +401,11 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
                     ?.take(420)
                     .orEmpty()
 
+                val finalPages = results.map { ExtractedPage(it.pageNumber, it.text) }
+
                 _uiState.update {
                     it.copy(
+                        extractedPages = finalPages,
                         conversionState = ConversionState.Completed(
                             epub = generatedEpub,
                             title = title,
@@ -423,10 +464,171 @@ class ConverterViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openPreview() {
+        val state = _uiState.value
+        if (state.conversionState is ConversionState.Completed && state.extractedPages.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    externalEpubSession = null,
+                    showPreviewSheet = true,
+                )
+            }
+        }
+    }
+
+    fun openExternalEpub(uri: Uri) {
+        if (_uiState.value.isLoadingExternalEpub) return
+        _uiState.update {
+            it.copy(
+                isLoadingExternalEpub = true,
+                bannerMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val loaded = epubReader.readFromUri(uri)
+                val pages = loaded.chapters.map { chapter ->
+                    ExtractedPage(
+                        pageNumber = chapter.pageNumber,
+                        text = chapter.text,
+                        chapterTitle = chapter.title,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoadingExternalEpub = false,
+                        externalEpubSession = ExternalEpubSession(
+                            title = loaded.title,
+                            author = loaded.author,
+                            language = loaded.language,
+                            fileName = loaded.fileName,
+                            pages = pages,
+                        ),
+                        showPreviewSheet = true,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingExternalEpub = false,
+                        bannerMessage = e.message ?: "Unable to open the selected EPUB file.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun closePreview() {
+        _uiState.update {
+            it.copy(
+                showPreviewSheet = false,
+                externalEpubSession = null,
+            )
+        }
+    }
+
+    fun updateReaderTheme(theme: ReaderTheme) {
+        _uiState.update { it.copy(readerTheme = theme) }
+        viewModelScope.launch {
+            preferences.saveReaderTheme(theme.name)
+        }
+    }
+
+    fun updateReaderFontSize(sizePx: Int) {
+        val clamped = sizePx.coerceIn(13, 28)
+        _uiState.update { it.copy(readerFontSizePx = clamped) }
+        viewModelScope.launch {
+            preferences.saveReaderFontSize(clamped)
+        }
+    }
+
+    fun updateReaderFontStyle(style: ReaderFontStyle) {
+        _uiState.update { it.copy(readerFontStyle = style) }
+        viewModelScope.launch {
+            preferences.saveReaderFontStyle(style)
+        }
+    }
+
+    /**
+     * Updates the extracted Unicode text for a specific page and immediately rebuilds
+     * the temporary EPUB 3.0 file so saving/sharing always reflects the latest edits.
+     */
+    fun updatePageText(pageNumber: Int, newText: String) {
+        val currentState = _uiState.value
+        val completed = currentState.conversionState as? ConversionState.Completed ?: return
+        val updatedPages = currentState.extractedPages.map { page ->
+            if (page.pageNumber == pageNumber) page.copy(text = newText) else page
+        }
+        if (updatedPages == currentState.extractedPages) return
+
+        val title = completed.title
+        val author = currentState.bookAuthor.trim().ifEmpty { "Unknown Author" }
+        val language = completed.language
+
+        _uiState.update {
+            it.copy(
+                extractedPages = updatedPages,
+                isRebuildingEpub = true,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val rebuilt = epubBuilder.build(
+                    outputDir = File(appContext.cacheDir, "epubs"),
+                    metadata = EpubMetadata(
+                        title = title,
+                        author = author,
+                        language = language,
+                    ),
+                    pages = updatedPages.map {
+                        com.example.ocr.PageOcrResult(
+                            pageNumber = it.pageNumber,
+                            text = it.text,
+                        )
+                    },
+                )
+
+                val refreshedSnippet = updatedPages
+                    .firstOrNull { it.text.isNotBlank() }
+                    ?.text
+                    ?.take(420)
+                    .orEmpty()
+
+                _uiState.update { state ->
+                    val updatedCompleted = (state.conversionState as? ConversionState.Completed)?.copy(
+                        epub = rebuilt,
+                        previewSnippet = refreshedSnippet,
+                        savedDownloadName = null,
+                    ) ?: state.conversionState
+
+                    state.copy(
+                        conversionState = updatedCompleted,
+                        isRebuildingEpub = false,
+                        lastEditSavedToken = System.currentTimeMillis(),
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        isRebuildingEpub = false,
+                        bannerMessage = e.message ?: "Failed to rebuild EPUB after edit.",
+                        bannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
     fun resetForAnotherConversion() {
         conversionJob?.cancel()
         _uiState.update {
             it.copy(
+                extractedPages = emptyList(),
+                showPreviewSheet = false,
+                isRebuildingEpub = false,
+                lastEditSavedToken = 0L,
                 conversionState = ConversionState.Idle,
                 bannerMessage = null,
             )

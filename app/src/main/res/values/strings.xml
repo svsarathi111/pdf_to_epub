@@ -68,4 +68,37 @@
     <string name="cd_pdf_icon">PDF document</string>
     <string name="cd_epub_done">EPUB ready</string>
     <string name="cd_expand_settings">Toggle endpoint settings</string>
+
+    <string name="action_preview_edit_book">Preview &amp; Edit Book</string>
+    <string name="action_save_epub_downloads">Save EPUB to Downloads</string>
+    <string name="action_edit_text">Edit Text</string>
+    <string name="action_apply_preview">Apply &amp; Preview</string>
+    <string name="action_discard">Discard</string>
+    <string name="preview_theme_light">Light</string>
+    <string name="preview_theme_sepia">Sepia</string>
+    <string name="preview_theme_dark">Dark</string>
+    <string name="preview_chapter_label">Page %1$d</string>
+    <string name="preview_chapter_position">Page %1$d (%2$d/%3$d)</string>
+    <string name="preview_edit_hint">Fix any Tamil or English OCR typos below, then apply to rebuild your EPUB chapter.</string>
+    <string name="preview_rebuilding">Updating EPUB…</string>
+    <string name="preview_saved_badge">EPUB updated</string>
+    <string name="preview_edit_tip">Inspect ligatures closely (e.g., ர vs ா)</string>
+    <string name="cd_close_preview">Close preview</string>
+    <string name="cd_prev_chapter">Previous page</string>
+    <string name="cd_next_chapter">Next page</string>
+    <string name="cd_select_chapter">Select page</string>
+
+    <string name="action_open_epub_file">Open &amp; Read EPUB</string>
+    <string name="open_epub_subtitle">Browse any .epub book from your device with font &amp; theme controls</string>
+    <string name="reader_settings_title">Display &amp; Typography</string>
+    <string name="reader_font_size_label">Font Size</string>
+    <string name="reader_font_style_label">Font Style</string>
+    <string name="font_style_tamil_sans">Tamil</string>
+    <string name="font_style_serif">Serif</string>
+    <string name="font_style_clean_sans">Sans</string>
+    <string name="reader_badge_external">Reader Mode</string>
+    <string name="cd_reader_settings">Display and font settings</string>
+    <string name="cd_decrease_font">Decrease font size</string>
+    <string name="cd_increase_font">Increase font size</string>
+    <string name="cd_open_epub">Open EPUB file</string>
 </resources>

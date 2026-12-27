@@ -673,6 +673,7 @@ internal fun ConversionProgressCard(
 @Composable
 internal fun CompletedEpubCard(
     state: ConversionState.Completed,
+    onPreviewAndEdit: () -> Unit,
     onSaveToDownloads: () -> Unit,
     onShareEpub: () -> Unit,
     onConvertAnother: () -> Unit,
@@ -786,7 +787,24 @@ internal fun CompletedEpubCard(
                 }
             }
 
+            // 1. Primary action: Preview & Edit Book before exporting
             Button(
+                onClick = onPreviewAndEdit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("preview_edit_epub_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_preview_edit_book))
+            }
+
+            // 2. Save EPUB to Downloads
+            OutlinedButton(
                 onClick = onSaveToDownloads,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -798,32 +816,29 @@ internal fun CompletedEpubCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.action_save_downloads))
+                Text(stringResource(R.string.action_save_epub_downloads))
+            }
+
+            // 3. Share / Open EPUB
+            OutlinedButton(
+                onClick = onShareEpub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("share_epub_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_share_epub))
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.Center,
             ) {
-                OutlinedButton(
-                    onClick = onShareEpub,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("share_epub_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_share_epub),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
                 TextButton(
                     onClick = onConvertAnother,
                     modifier = Modifier.testTag("convert_another_button"),
@@ -833,7 +848,7 @@ internal fun CompletedEpubCard(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_convert_another))
                 }
             }
