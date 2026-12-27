@@ -1,0 +1,71 @@
+<resources>
+    <string name="app_name">PDF to EPUB</string>
+    <string name="hero_subtitle">Convert scanned Tamil &amp; English PDFs into reflowable EPUB 3.0 ebooks</string>
+    <string name="hero_banner_cd">Editorial illustration of stacked parchment pages transforming into an open ebook</string>
+    <string name="badge_offline_ready">100% On-Device</string>
+    <string name="badge_online_api">Colab / API Hook</string>
+
+    <string name="section_engine">OCR Engine</string>
+    <string name="engine_offline">Offline</string>
+    <string name="engine_offline_sub">Tesseract</string>
+    <string name="engine_online">Online</string>
+    <string name="engine_online_sub">Colab / AI</string>
+
+    <string name="online_settings_title">Remote AI Endpoint</string>
+    <string name="online_settings_desc">POST {"image": "&lt;base64&gt;", "language": "tam"} → {"text": "..."}</string>
+    <string name="endpoint_url_label">Endpoint URL</string>
+    <string name="endpoint_url_placeholder">https://your-tunnel.ngrok-free.app/ocr</string>
+    <string name="api_key_label">Bearer API Key (Optional)</string>
+    <string name="api_key_placeholder">sk-…</string>
+    <string name="test_connection">Test Connection</string>
+    <string name="testing_connection">Testing…</string>
+    <string name="cleartext_warning">Using HTTP sends page images unencrypted. Prefer HTTPS tunnels.</string>
+
+    <string name="section_models">Offline Language Data</string>
+    <string name="import_traineddata">Import .traineddata</string>
+    <string name="model_tam_label">Tamil (tam)</string>
+    <string name="model_eng_label">English (eng)</string>
+    <string name="model_ready">Ready</string>
+    <string name="model_missing">Missing</string>
+
+    <string name="section_language">Language Mode</string>
+    <string name="lang_tamil">Tamil</string>
+    <string name="lang_english">English</string>
+    <string name="lang_bilingual">Tamil + Eng</string>
+    <string name="lang_tamil_hint">Best accuracy for pure Tamil books (tam)</string>
+    <string name="lang_english_hint">Fastest and sharpest for English books (eng)</string>
+    <string name="lang_bilingual_hint">Ideal for textbooks &amp; mixed headings (tam+eng)</string>
+
+    <string name="section_document">Source Document</string>
+    <string name="select_pdf">Select PDF</string>
+    <string name="change_pdf">Change PDF</string>
+    <string name="no_pdf_selected">No PDF selected yet</string>
+    <string name="no_pdf_hint">Pick any scanned or text PDF via Android Storage Access Framework.</string>
+    <string name="book_title_label">Book Title</string>
+    <string name="book_author_label">Author</string>
+    <string name="author_default">Unknown Author</string>
+    <string name="page_range_title">Page Range</string>
+    <string name="start_page_label">Start Page</string>
+    <string name="end_page_label">End Page</string>
+    <string name="page_count_format">%1$d pages total</string>
+
+    <string name="action_start_conversion">Convert to EPUB 3.0</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="progress_title">Converting…</string>
+    <string name="progress_page_format">Converting page %1$d of %2$d…</string>
+    <string name="live_preview_title">Live OCR Preview</string>
+    <string name="live_preview_empty">Extracted text will stream here page by page…</string>
+
+    <string name="result_title">EPUB Ready</string>
+    <string name="result_subtitle_format">%1$d pages · %2$s · EPUB 3.0</string>
+    <string name="action_save_downloads">Save to Downloads</string>
+    <string name="action_share_epub">Share / Open EPUB</string>
+    <string name="action_convert_another">Convert Another</string>
+    <string name="saved_downloads_success">Saved to Downloads/%1$s</string>
+
+    <string name="cd_toggle_password">Toggle API key visibility</string>
+    <string name="cd_dismiss_banner">Dismiss message</string>
+    <string name="cd_pdf_icon">PDF document</string>
+    <string name="cd_epub_done">EPUB ready</string>
+    <string name="cd_expand_settings">Toggle endpoint settings</string>
+</resources>

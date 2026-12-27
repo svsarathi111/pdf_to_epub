@@ -1,0 +1,6 @@
+{
+  "name": "PDF to EPUB",
+  "description": "Hybrid offline Tesseract and online AI endpoint converter for turning Tamil and English PDFs into EPUB 3.0 ebooks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
